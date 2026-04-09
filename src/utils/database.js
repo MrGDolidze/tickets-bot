@@ -1,15 +1,25 @@
-const Database = require('better-sqlite3');
+const sqlite3 = require('sqlite3').verbose();
 const path = require('path');
+const fs = require('fs');
 
 class TicketDatabase {
     constructor() {
-        this.db = new Database(path.join(__dirname, '../../data/tickets.db'));
+        // Ensure the data directory exists
+        const dataDir = path.join(__dirname, '../../data');
+        if (!fs.existsSync(dataDir)) {
+            fs.mkdirSync(dataDir, { recursive: true });
+            console.log('📁 Created data directory');
+        }
+        
+        const dbPath = path.join(dataDir, 'tickets.db');
+        this.db = new sqlite3.Database(dbPath);
+        console.log('📊 Database connected successfully');
         this.init();
     }
 
     init() {
         // Create tickets table
-        this.db.exec(`
+        this.db.run(`
             CREATE TABLE IF NOT EXISTS tickets (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 channel_id TEXT UNIQUE NOT NULL,
@@ -25,7 +35,7 @@ class TicketDatabase {
         `);
 
         // Create staff points table
-        this.db.exec(`
+        this.db.run(`
             CREATE TABLE IF NOT EXISTS staff_points (
                 user_id TEXT PRIMARY KEY,
                 points INTEGER DEFAULT 0,
@@ -34,7 +44,7 @@ class TicketDatabase {
         `);
 
         // Create transcripts table
-        this.db.exec(`
+        this.db.run(`
             CREATE TABLE IF NOT EXISTS transcripts (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 ticket_id INTEGER,
@@ -43,81 +53,125 @@ class TicketDatabase {
                 created_at DATETIME DEFAULT CURRENT_TIMESTAMP
             )
         `);
+        
+        console.log('✅ Database tables initialized');
     }
 
     createTicket(channelId, userId, ticketType, formData = null) {
-        const stmt = this.db.prepare(`
-            INSERT INTO tickets (channel_id, user_id, ticket_type, form_data)
-            VALUES (?, ?, ?, ?)
-        `);
-        return stmt.run(channelId, userId, ticketType, JSON.stringify(formData));
+        return new Promise((resolve, reject) => {
+            this.db.run(
+                `INSERT INTO tickets (channel_id, user_id, ticket_type, form_data) VALUES (?, ?, ?, ?)`,
+                [channelId, userId, ticketType, JSON.stringify(formData)],
+                function(err) {
+                    if (err) reject(err);
+                    else resolve({ lastInsertRowid: this.lastID });
+                }
+            );
+        });
     }
 
     claimTicket(channelId, staffId) {
-        const stmt = this.db.prepare(`
-            UPDATE tickets 
-            SET claimed_by = ?, claimed_at = CURRENT_TIMESTAMP 
-            WHERE channel_id = ?
-        `);
-        return stmt.run(staffId, channelId);
+        return new Promise((resolve, reject) => {
+            this.db.run(
+                `UPDATE tickets SET claimed_by = ?, claimed_at = CURRENT_TIMESTAMP WHERE channel_id = ?`,
+                [staffId, channelId],
+                (err) => {
+                    if (err) reject(err);
+                    else resolve();
+                }
+            );
+        });
     }
 
     getTicketByChannel(channelId) {
-        const stmt = this.db.prepare(`
-            SELECT * FROM tickets WHERE channel_id = ?
-        `);
-        return stmt.get(channelId);
+        return new Promise((resolve, reject) => {
+            this.db.get(
+                `SELECT * FROM tickets WHERE channel_id = ?`,
+                [channelId],
+                (err, row) => {
+                    if (err) reject(err);
+                    else resolve(row);
+                }
+            );
+        });
     }
 
     closeTicket(channelId, problemSolved = false) {
-        const stmt = this.db.prepare(`
-            UPDATE tickets 
-            SET status = 'closed', closed_at = CURRENT_TIMESTAMP 
-            WHERE channel_id = ?
-        `);
-        return stmt.run(channelId);
+        return new Promise((resolve, reject) => {
+            this.db.run(
+                `UPDATE tickets SET status = 'closed', closed_at = CURRENT_TIMESTAMP WHERE channel_id = ?`,
+                [channelId],
+                (err) => {
+                    if (err) reject(err);
+                    else resolve();
+                }
+            );
+        });
     }
 
     addPoints(userId, points = 1) {
-        const stmt = this.db.prepare(`
-            INSERT INTO staff_points (user_id, points) 
-            VALUES (?, ?)
-            ON CONFLICT(user_id) DO UPDATE SET 
-            points = points + ?,
-            last_updated = CURRENT_TIMESTAMP
-        `);
-        return stmt.run(userId, points, points);
+        return new Promise((resolve, reject) => {
+            this.db.run(
+                `INSERT INTO staff_points (user_id, points) VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE SET points = points + ?, last_updated = CURRENT_TIMESTAMP`,
+                [userId, points, points],
+                (err) => {
+                    if (err) reject(err);
+                    else resolve();
+                }
+            );
+        });
     }
 
     getStaffPoints(userId) {
-        const stmt = this.db.prepare(`
-            SELECT points FROM staff_points WHERE user_id = ?
-        `);
-        const result = stmt.get(userId);
-        return result ? result.points : 0;
+        return new Promise((resolve, reject) => {
+            this.db.get(
+                `SELECT points FROM staff_points WHERE user_id = ?`,
+                [userId],
+                (err, row) => {
+                    if (err) reject(err);
+                    else resolve(row ? row.points : 0);
+                }
+            );
+        });
     }
 
     getUserOpenTickets(userId) {
-        const stmt = this.db.prepare(`
-            SELECT * FROM tickets 
-            WHERE user_id = ? AND status = 'open'
-        `);
-        return stmt.all(userId);
+        return new Promise((resolve, reject) => {
+            this.db.all(
+                `SELECT * FROM tickets WHERE user_id = ? AND status = 'open'`,
+                [userId],
+                (err, rows) => {
+                    if (err) reject(err);
+                    else resolve(rows);
+                }
+            );
+        });
     }
 
     saveTranscriptMessage(ticketId, channelId, content) {
-        const stmt = this.db.prepare(`
-            INSERT INTO transcripts (ticket_id, channel_id, content)
-            VALUES (?, ?, ?)
-        `);
-        return stmt.run(ticketId, channelId, content);
+        return new Promise((resolve, reject) => {
+            this.db.run(
+                `INSERT INTO transcripts (ticket_id, channel_id, content) VALUES (?, ?, ?)`,
+                [ticketId, channelId, content],
+                (err) => {
+                    if (err) reject(err);
+                    else resolve();
+                }
+            );
+        });
     }
 
     getTicketTranscript(ticketId) {
-        const stmt = this.db.prepare(`
-            SELECT * FROM transcripts WHERE ticket_id = ? ORDER BY created_at ASC
-        `);
-        return stmt.all(ticketId);
+        return new Promise((resolve, reject) => {
+            this.db.all(
+                `SELECT * FROM transcripts WHERE ticket_id = ? ORDER BY created_at ASC`,
+                [ticketId],
+                (err, rows) => {
+                    if (err) reject(err);
+                    else resolve(rows);
+                }
+            );
+        });
     }
 }
 

@@ -1,22 +1,17 @@
 const { REST, Routes } = require('discord.js');
 
 module.exports = {
-    name: 'ready',
+    name: 'clientReady',
     once: true,
     async execute(client) {
         console.log(`✅ Logged in as ${client.user.tag}!`);
         console.log(`📊 Serving ${client.guilds.cache.size} guilds`);
         
-        // Set bot status
         client.user.setPresence({
-            activities: [{ 
-                name: 'tickets', 
-                type: 3 // Watching
-            }],
+            activities: [{ name: 'tickets', type: 3 }],
             status: 'online'
         });
 
-        // Register slash commands
         const rest = new REST({ version: '10' }).setToken(process.env.DISCORD_TOKEN);
         
         try {
@@ -37,19 +32,26 @@ module.exports = {
             console.error('Error registering commands:', error);
         }
 
-        // Load existing tickets into memory for tracking
-        const openTickets = client.db.db.prepare(`
-            SELECT * FROM tickets WHERE status = 'open'
-        `).all();
-        
-        for (const ticket of openTickets) {
-            client.activeTickets.set(ticket.channel_id, {
-                userId: ticket.user_id,
-                type: ticket.ticket_type,
-                claimedBy: ticket.claimed_by
+        try {
+            const openTickets = await new Promise((resolve, reject) => {
+                client.db.db.all(`SELECT * FROM tickets WHERE status = 'open'`, (err, rows) => {
+                    if (err) reject(err);
+                    else resolve(rows || []);
+                });
             });
+            
+            for (const ticket of openTickets) {
+                client.activeTickets.set(ticket.channel_id, {
+                    userId: ticket.user_id,
+                    type: ticket.ticket_type,
+                    claimedBy: ticket.claimed_by
+                });
+            }
+            
+            console.log(`📋 Loaded ${client.activeTickets.size} active tickets`);
+        } catch (error) {
+            console.error('Error loading existing tickets:', error);
+            console.log('📋 Loaded 0 active tickets');
         }
-        
-        console.log(`📋 Loaded ${client.activeTickets.size} active tickets`);
     }
 };
